@@ -192,10 +192,49 @@ inline void run_gemm_tensor_core( half const * d_a, half const * d_b, float * d_
 {
     // TODO(A3): pick a launch configuration that matches the kernel above.
     // Placeholder: one warp per 16x16 output tile.
-    unsigned const tiles_per_dim = static_cast< unsigned >( ( n + WMMA_M - 1 ) / WMMA_M );
-    dim3 const threads( 32 );
-    dim3 const blocks( tiles_per_dim, tiles_per_dim );
-    gemm_tensor_core<<< blocks, threads >>>( d_a, d_b, d_c, n );
+
+    int n_rounded = n;
+
+    if (n % 16 != 0) {
+        n_rounded = (((n + 15) / 16) * 16);
+
+        half* padded_a;
+        cudaMalloc(&padded_a, sizeof(half) * n_rounded * n_rounded);
+        cudaMemset(padded_a, 0, sizeof(half) * n_rounded * n_rounded);
+        cudaMemcpy2D(padded_a, n_rounded * sizeof(half), d_a, n * sizeof(half), n * sizeof(half), n, cudaMemcpyDeviceToDevice);
+
+        half *padded_b;
+        cudaMalloc(&padded_b, sizeof(half) * n_rounded * n_rounded);
+        cudaMemset(padded_b, 0, sizeof(half) * n_rounded * n_rounded);
+        cudaMemcpy2D(padded_b, n_rounded * sizeof(half), d_b, n * sizeof(half), n * sizeof(half), n, cudaMemcpyDeviceToDevice);
+
+        float *padded_c;
+        cudaMalloc(&padded_c, sizeof(float) * n_rounded * n_rounded);
+        cudaMemset(padded_c, 0, sizeof(float) * n_rounded * n_rounded);
+
+
+
+        unsigned const tiles_per_dim = static_cast< unsigned >( ( n_rounded + WMMA_M - 1 ) / WMMA_M );
+        dim3 const threads( 32 );
+        dim3 const blocks( tiles_per_dim, tiles_per_dim );
+        gemm_tensor_core<<< blocks, threads >>>( padded_a, padded_b, padded_c, n_rounded );
+
+        // copy c back at the end of the kernel
+        cudaMemcpy2D(d_c, n * sizeof(float), padded_c, n_rounded * sizeof(float), n * sizeof(float), n, cudaMemcpyDeviceToDevice);
+
+        cudaFree(padded_a);
+        cudaFree(padded_b);
+        cudaFree(padded_c);
+
+    } else {
+
+        // This is the normal case of n % 16 == 0
+        unsigned const tiles_per_dim = static_cast< unsigned >( ( n + WMMA_M - 1 ) / WMMA_M );
+        dim3 const threads( 32 );
+        dim3 const blocks( tiles_per_dim, tiles_per_dim );
+        gemm_tensor_core<<< blocks, threads >>>( d_a, d_b, d_c, n );
+    }
+
 }
 
 } // namespace gpu
