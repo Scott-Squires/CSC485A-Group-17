@@ -127,8 +127,10 @@ constexpr int WMMA_K = 16;
  *
  * Until this is written the benchmark will report it as FAILED.
  */
+
+  template < /*typename TIn, */typename TAcc > // only using TAcc for the type of the accumulator, which is fp 32 or fp 16 right now
 __global__
-void gemm_tensor_core( half const * a, half const * b, float * c, std::size_t n )
+void gemm_tensor_core( half const * a, half const * b, TAcc * c, std::size_t n )
 {
     using namespace nvcuda;
     // Assume a b and c are square 2d matrixes with size NxN
@@ -150,10 +152,10 @@ void gemm_tensor_core( half const * a, half const * b, float * c, std::size_t n 
     // Declare the fragments, row major (different from nvidia blog)
     wmma::fragment<wmma::matrix_a, WMMA_M, WMMA_N, WMMA_K, half, wmma::row_major> a_frag;
     wmma::fragment<wmma::matrix_b, WMMA_M, WMMA_N, WMMA_K, half, wmma::row_major> b_frag;
-    wmma::fragment<wmma::accumulator, WMMA_M, WMMA_N, WMMA_K, float> acc_frag;
+    wmma::fragment<wmma::accumulator, WMMA_M, WMMA_N, WMMA_K, TAcc> acc_frag;
 
     // zero accumulator
-    wmma::fill_fragment(acc_frag, 0.0f);
+    wmma::fill_fragment(acc_frag, static_cast<TAcc>(0)); // Fill with zeros of type of TAcc
 
     // Loop over the K-dimension (k is inner dimention but all are 16 in this case)
     for (int i = 0; i < K; i += WMMA_K) {
@@ -188,7 +190,8 @@ void gemm_tensor_core( half const * a, half const * b, float * c, std::size_t n 
 
 }
 
-inline void run_gemm_tensor_core( half const * d_a, half const * d_b, float * d_c, std::size_t n )
+template < /*typename TIn,*/ typename TAcc > // only using TAcc for the type of the accumulator, which is fp 32 or fp 16 right now
+inline void run_gemm_tensor_core( half const * d_a, half const * d_b, TAcc * d_c, std::size_t n )
 {
     // TODO(A3): pick a launch configuration that matches the kernel above.
     // Placeholder: one warp per 16x16 output tile.
@@ -208,9 +211,9 @@ inline void run_gemm_tensor_core( half const * d_a, half const * d_b, float * d_
         cudaMemset(padded_b, 0, sizeof(half) * n_rounded * n_rounded);
         cudaMemcpy2D(padded_b, n_rounded * sizeof(half), d_b, n * sizeof(half), n * sizeof(half), n, cudaMemcpyDeviceToDevice);
 
-        float *padded_c;
-        cudaMalloc(&padded_c, sizeof(float) * n_rounded * n_rounded);
-        cudaMemset(padded_c, 0, sizeof(float) * n_rounded * n_rounded);
+        TAcc *padded_c;
+        cudaMalloc(&padded_c, sizeof(TAcc) * n_rounded * n_rounded);
+        cudaMemset(padded_c, 0, sizeof(TAcc) * n_rounded * n_rounded);
 
 
 
@@ -220,7 +223,7 @@ inline void run_gemm_tensor_core( half const * d_a, half const * d_b, float * d_
         gemm_tensor_core<<< blocks, threads >>>( padded_a, padded_b, padded_c, n_rounded );
 
         // copy c back at the end of the kernel
-        cudaMemcpy2D(d_c, n * sizeof(float), padded_c, n_rounded * sizeof(float), n * sizeof(float), n, cudaMemcpyDeviceToDevice);
+        cudaMemcpy2D(d_c, n * sizeof(TAcc), padded_c, n_rounded * sizeof(TAcc), n * sizeof(TAcc), n, cudaMemcpyDeviceToDevice);
 
         cudaFree(padded_a);
         cudaFree(padded_b);
